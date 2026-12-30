@@ -1,0 +1,26 @@
+# Hardened RAM-Only Liebreich Self-Host API (XRechnung/ZUGFeRD KoSIT v1.6.3 + Shopify ScriptTag Rescue)
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN groupadd --gid 10001 liebreich \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin liebreich \
+    && mkdir -p /app
+
+WORKDIR /app
+RUN pip install "fastapi>=0.115.0" "uvicorn[standard]>=0.30.0" "httpx>=0.27.0" "pydantic>=2.8.0" "cryptography>=43.0.0"
+
+COPY --chown=10001:10001 engines/barrierpulse/__init__.py /app/barrierpulse/__init__.py
+COPY --chown=10001:10001 engines/barrierpulse/security.py /app/barrierpulse/security.py
+COPY --chown=10001:10001 engines/barrierpulse/fetcher.py /app/barrierpulse/fetcher.py
+COPY --chown=10001:10001 engines/erechnung_validator.py /app/erechnung_validator.py
+COPY --chown=10001:10001 engines/kosit_client.py /app/kosit_client.py
+COPY --chown=10001:10001 engines/shopify_scripttag_rescue.py /app/shopify_scripttag_rescue.py
+COPY --chown=10001:10001 selfhost_app.py /app/selfhost_app.py
+
+USER 10001:10001
+EXPOSE 8080
+
+CMD ["uvicorn", "selfhost_app:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]

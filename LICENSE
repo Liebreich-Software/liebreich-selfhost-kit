@@ -1,0 +1,29 @@
+Liebreich Air-Gapped Compliance Self-Host Kit — Source-Available Commercial License
+
+Copyright (c) 2026 Liebreich Software (liebreichsoftware.com). All rights reserved.
+
+1. Evaluation & Security Review (Free):
+   You may download, inspect, audit, and run this kit locally in non-production
+   environments solely for evaluation, integration testing, and security review.
+
+2. Production & Commercial Use (License Required):
+   Production deployment, CI/CD release gating, ERP integration, or client delivery
+   requires a valid commercial license from Liebreich Software
+   (Steuerbefreiung für Kleinunternehmer gemäß § 19 UStG.):
+   - Single Company Self-Host: €490 / year (1 legal entity, no auto-renewal)
+   - Agency / System House Reseller: €1,490 / year (unlimited client environments)
+
+   Procurement & terms: https://liebreichsoftware.com/pricing/ | support@liebreichsoftware.com
+
+3. Restrictions:
+   You may not redistribute, resell, sublicense, or offer this kit or its vendored
+   engines as a hosted SaaS/validation service without a valid Agency/Reseller license.
+
+4. Third-Party Components:
+   Upstream KoSIT Validator JAR and XRechnung configuration files are NOT included
+   in this repository and are governed by their respective upstream licenses
+   (https://github.com/itplr-kosit/validator).
+
+5. No Warranty / No Legal Advice:
+   Provided "AS IS" without warranty of any kind. Technical validation and migration
+   tooling only — not legal or tax advice under German RDG/StBerG.

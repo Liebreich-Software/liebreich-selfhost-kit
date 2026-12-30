@@ -1,0 +1,17 @@
+# Hardened Air-Gapped KoSIT Validator v1.6.3 Daemon (XRechnung 3.0.2 / EN 16931)
+# Supply your official KoSIT standalone JAR & XRechnung config pack inside ./vendor/kosit/
+# and verify SHA-256 checksums before building (zero outbound runtime downloads).
+FROM eclipse-temurin:21-jre-alpine
+
+RUN addgroup -g 10001 -S liebreich && adduser -u 10001 -S -G liebreich -H -s /sbin/nologin liebreich \
+    && mkdir -p /opt/kosit/config \
+    && chown -R 10001:10001 /opt/kosit
+
+WORKDIR /opt/kosit
+COPY --chown=10001:10001 vendor/kosit/validator-1.6.3-standalone.jar /opt/kosit/validator-1.6.3-standalone.jar
+COPY --chown=10001:10001 vendor/kosit/config/ /opt/kosit/config/
+
+USER 10001:10001
+EXPOSE 8796
+
+ENTRYPOINT ["java", "-Xms96m", "-Xmx288m", "-XX:+UseSerialGC", "-XX:-UsePerfData", "-Djava.awt.headless=true", "-jar", "/opt/kosit/validator-1.6.3-standalone.jar", "-s", "/opt/kosit/config/scenarios.xml", "-r", "/opt/kosit/config", "-D", "-G", "-H", "0.0.0.0", "-P", "8796", "-T", "1"]

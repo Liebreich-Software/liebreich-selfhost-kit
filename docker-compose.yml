@@ -1,0 +1,81 @@
+# Liebreich Air-Gapped Compliance Self-Host Kit
+# RAM-only processing — zero invoice XML leaves your infrastructure.
+# Commercial license: €490/yr Single Company · €1,490/yr Agency Reseller
+# (Steuerbefreiung für Kleinunternehmer gemäß § 19 UStG.).
+
+services:
+  kosit:
+    build:
+      context: .
+      dockerfile: Dockerfile.kosit
+    container_name: liebreich-kosit-validator
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "10001:10001"
+    mem_limit: 576m
+    cpus: "0.75"
+    pids_limit: 64
+    # No host port published: accessible solely on the internal air-gapped network.
+    networks:
+      - liebreich-airgap
+    healthcheck:
+      # KoSIT daemon returns HTTP 405 on GET / (expects POST /); probe TCP bind instead.
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8796"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: liebreich-selfhost-api
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "10001:10001"
+    mem_limit: 256m
+    cpus: "1.0"
+    pids_limit: 64
+    environment:
+      LIEBREICH_KOSIT_URL: "http://kosit:8796/"
+      LIEBREICH_SELFHOST_API_KEY: "${LIEBREICH_SELFHOST_API_KEY:-}"
+      LIEBREICH_KOSIT_TIMEOUT_SEC: "${LIEBREICH_KOSIT_TIMEOUT_SEC:-18.0}"
+      LIEBREICH_KOSIT_MAX_CONCURRENCY: "${LIEBREICH_KOSIT_MAX_CONCURRENCY:-2}"
+    ports:
+      - "127.0.0.1:${LIEBREICH_BIND_PORT:-8080}:8080"
+    depends_on:
+      kosit:
+        condition: service_healthy
+    # Attached to both `liebreich-airgap` (to reach `kosit:8796`) and `liebreich-ingress`
+    # so host loopback publishing works reliably on nftables, userland-proxy=false & Podman.
+    # Application code performs zero outbound HTTP calls (only pure RAM parsers + `kosit:8796`).
+    # Optional: enforce kernel-level egress drop on `liebreich-ingress` via host nftables/iptables.
+    networks:
+      - liebreich-airgap
+      - liebreich-ingress
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=4)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  liebreich-airgap:
+    driver: bridge
+    internal: true
+  liebreich-ingress:
+    driver: bridge
