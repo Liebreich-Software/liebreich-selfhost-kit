@@ -1,4 +1,4 @@
-# Liebreich Air-Gapped Compliance Self-Host Kit (`v1.0.1`)
+# Liebreich Air-Gapped Compliance Self-Host Kit (`v1.0.2`)
 
 **1-Command, RAM-Only Docker Deployment** for German **XRechnung 3.0.2 / ZUGFeRD 2.3 (KoSIT v1.6.3)** validation and **Shopify Legacy ScriptTag -> Web Pixel Migration Audits** (March 1, 2027 deadline).
 
@@ -8,10 +8,10 @@ All processing runs **100% in RAM**: the `kosit` JVM daemon lives solely on an `
 
 ## Commercial Licensing (Steuerbefreiung für Kleinunternehmer gemäß § 19 UStG.)
 
-| Tier | Price (1 Year, No Auto-Renewal) | Scope | Procurement |
+| Tier | Price (1 Year, No Auto-Renewal) | Scope | Instant Checkout (Stripe) |
 |---|---:|---|---|
-| **Single Company Self-Host** | **€490** | Unlimited internal CI/CD & ERP validation within 1 legal entity | Direct invoice / Stripe / GitHub Sponsors Commercial Tier |
-| **Agency / System House Reseller** | **€1,490** | Deploy across unlimited client environments + private internal forks | Direct invoice / Stripe / GitHub Sponsors Commercial Tier |
+| **Single Company Self-Host** | **€490** | Unlimited internal CI/CD & ERP validation within 1 legal entity (instant offline Ed25519 JWT) | [Buy Single Company (€490) →](https://liebreichsoftware.com/pricing/?plan=selfhost-company-490) · [Quote PDF](https://liebreichsoftware.com/api/v1/checkout/quote-pdf?product_id=selfhost-company-490&lang=en) |
+| **Agency / System House Reseller** | **€1,490** | Deploy across unlimited client environments + private internal forks (instant offline Ed25519 JWT) | [Buy Agency License (€1,490) →](https://liebreichsoftware.com/pricing/?plan=selfhost-agency-1490) · [Quote PDF](https://liebreichsoftware.com/api/v1/checkout/quote-pdf?product_id=selfhost-agency-1490&lang=en) |
 
 See [LICENSE](./LICENSE) for evaluation vs. commercial production terms.
 Contact & procurement: `support@liebreichsoftware.com` · [Pricing](https://liebreichsoftware.com/pricing/) · [Trust Center](https://liebreichsoftware.com/trust/)
