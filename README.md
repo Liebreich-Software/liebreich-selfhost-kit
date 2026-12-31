@@ -6,77 +6,91 @@ All processing runs **100% in RAM**: the `kosit` JVM daemon lives solely on an `
 
 ---
 
-## Commercial Licensing (Steuerbefreiung für Kleinunternehmer gemäß § 19 UStG.)
+## Commercial Licensing (Steuerbefreiung für Kleinunternehmer gemäß § 19 UStG)
 
 | Tier | Price (1 Year, No Auto-Renewal) | Scope | Instant Checkout (Stripe) |
 |---|---:|---|---|
 | **Single Company Self-Host** | **€490** | Unlimited internal CI/CD & ERP validation within 1 legal entity (instant offline Ed25519 JWT) | [Buy Single Company (€490) →](https://liebreichsoftware.com/pricing/?plan=selfhost-company-490) · [Quote PDF](https://liebreichsoftware.com/api/v1/checkout/quote-pdf?product_id=selfhost-company-490&lang=en) |
 | **Agency / System House Reseller** | **€1,490** | Deploy across unlimited client environments + private internal forks (instant offline Ed25519 JWT) | [Buy Agency License (€1,490) →](https://liebreichsoftware.com/pricing/?plan=selfhost-agency-1490) · [Quote PDF](https://liebreichsoftware.com/api/v1/checkout/quote-pdf?product_id=selfhost-agency-1490&lang=en) |
 
+### Offline Ed25519 License JWT (`LIEBREICH_LICENSE_JWT`) vs. CI Token (`LIEBREICH_SELFHOST_API_KEY`)
+- **`LIEBREICH_LICENSE_JWT`** (commercial license, **0 call-home**): Paste the `EdDSA` JWT (`shk`, `iss: "liebreich-software:liebreich-selfhost-kit"`, `aud: "docker-selfhost-kit"`, `plan: "company_490" | "agency_1490"`) you received after checkout. Verified completely offline at runtime against the pinned Liebreich production Ed25519 public key (`617a039230d0fcbd99c468b7c9c2f96d2ca49befd45d98aceeebab697e0fe67f`, overrideable via `LIEBREICH_LICENSE_PUBLIC_KEY_HEX`). Check status in `GET /health` (`licenseStatus.status`: `"evaluation"` | `"licensed"` | `"invalid"`). An invalid/expired/tampered `LIEBREICH_LICENSE_JWT` **fails closed with HTTP `403`** on all validation endpoints.
+- **`LIEBREICH_SELFHOST_API_KEY`** (optional CI/CD transport secret): Protects the HTTP API for internal runners via `X-API-Key` or `Authorization: Bearer` (disables `/docs` and `/openapi.json` when set). Passing a valid paid `shk` Ed25519 JWT in `X-API-Key` / `Authorization: Bearer` is also accepted; tampered/expired JWTs return `HTTP 401`.
+
 See [LICENSE](./LICENSE) for evaluation vs. commercial production terms.
 Contact & procurement: `support@liebreichsoftware.com` · [Pricing](https://liebreichsoftware.com/pricing/) · [Trust Center](https://liebreichsoftware.com/trust/)
 
 ---
 
-## Quickstart (3 Steps, Self-Contained Build Context)
+## `<5 Min` Quickstart (Copy-Paste, Verified SHA-256)
 
-### 1. Stage upstream KoSIT v1.6.3 artifacts locally
-Download the open-source [KoSIT Validator v1.6.3](https://github.com/itplr-kosit/validator) standalone JAR and the upstream XRechnung 3.0.2 validator configuration pack (`scenarios.xml` + XSD/Schematron files), verify their SHA-256 digests, and place them in:
+### 1. Download & SHA-256-verify upstream KoSIT v1.6.3 + XRechnung 3.0.2 config
+```bash
+mkdir -p vendor/kosit/config
 
-```text
-liebreich-selfhost-kit/vendor/kosit/validator-1.6.3-standalone.jar
-liebreich-selfhost-kit/vendor/kosit/config/scenarios.xml
-liebreich-selfhost-kit/vendor/kosit/config/...
+curl -fSL -o vendor/kosit/validator-1.6.3-standalone.jar \
+  https://github.com/itplr-kosit/validator/releases/download/v1.6.3/validator-1.6.3-standalone.jar
+
+curl -fSL -o vendor/kosit/xrechnung-3.0.2-validator-configuration-2026-08-31.zip \
+  https://github.com/itplr-kosit/validator-configuration-xrechnung/releases/download/v2026-08-31/xrechnung-3.0.2-validator-configuration-2026-08-31.zip
+
+cat <<'EOF' | sha256sum -c -
+799e64befca97d4080e03608c80b85dd5a5ecc5f4ae4f35d1116ec2855b9a7c9  vendor/kosit/validator-1.6.3-standalone.jar
+2530cd107c414511c5d0462ec10f886910395abfca820db82e83d70bf01221a8  vendor/kosit/xrechnung-3.0.2-validator-configuration-2026-08-31.zip
+EOF
+
+unzip -o vendor/kosit/xrechnung-3.0.2-validator-configuration-2026-08-31.zip -d vendor/kosit/config
+test -f vendor/kosit/config/scenarios.xml && echo "KOSIT_ASSETS_READY"
 ```
 
-*(Or bind-mount an existing local KoSIT directory into `kosit` inside `docker-compose.yml`.)*
-
-### 2. Configure optional internal API key
+### 2. Configure `.env` (commercial JWT + optional CI API key)
 ```bash
 cp .env.example .env
-# Recommended: set LIEBREICH_SELFHOST_API_KEY=<strong-random-token>
+# Optional commercial activation (0 call-home): set LIEBREICH_LICENSE_JWT=eyJhbGciOiJFZERTQS...
+# Optional CI runner protection: set LIEBREICH_SELFHOST_API_KEY=<strong-random-token>
 ```
 
-### 3. Launch in 1 command
+### 3. Launch in 1 command & verify with the bundled sample invoice
 ```bash
 docker compose up --build -d
 curl -s http://127.0.0.1:8080/health
 ```
 
-The build context is strictly self-contained (`context: .`, `.dockerignore` active, vendored Python engines in `./engines/`).
+The build context is strictly self-contained (`context: .`, `.dockerignore` active, vendored Python engines in `./engines/`). A KoSIT-verified anonymized XRechnung 3.0.2 smoke fixture is bundled at [`samples/sample_invoice.xml`](./samples/sample_invoice.xml).
 
 ---
 
 ## API Endpoints (Loopback `127.0.0.1:8080` Only)
 
-When `LIEBREICH_SELFHOST_API_KEY` is set, **all endpoints except `GET /health`** require `X-API-Key` or `Authorization: Bearer` (checked via HTTP middleware **before** body parsing — malformed JSON without a key returns `401`, never `422`), and `/docs` + `/openapi.json` are disabled.
+When `LIEBREICH_SELFHOST_API_KEY` is set, **all endpoints except `GET /health`** require `X-API-Key` or `Authorization: Bearer` (either the configured key or a valid `shk` Ed25519 JWT — checked via HTTP middleware **before** body parsing, so malformed JSON without auth returns `401`, never `422`), and `/docs` + `/openapi.json` are disabled.
 
 | Method & Path | Engine | Input |
 |---|---|---|
-| `GET /health` | Health probe (unauthenticated) | None (`mode: "air-gapped-ram-only"`) |
+| `GET /health` | Health & offline license status (unauthenticated) | None (`mode`, `version`, `licenseStatus`) |
 | `POST /api/v1/erechnung/precheck` | `engines/erechnung_validator.py` (EN 16931 / BR-DE / BigDecimal / Mod-97) | JSON `{"xml": "<...>"}` (<= 2 MB) |
 | `POST /api/v1/erechnung/kosit` | Local KoSIT v1.6.3 (`http://kosit:8796/`, zero host port) | Raw XML (<= 2 MB) or ZUGFeRD PDF (<= 6 MB) |
 | `POST /api/v1/shopify-scripttag/analyze-html` | `engines/shopify_scripttag_rescue.py` (offline HTML parser + Web Pixel JS) | JSON `{"storefrontUrl": "https://...", "html": "..."}` |
 
 ### Example Calls
 ```bash
-# 1. Instant EN 16931 precheck (pure Python, RAM-only)
-curl -s -X POST http://127.0.0.1:8080/api/v1/erechnung/precheck \
+# 1. Instant EN 16931 precheck using bundled sample_invoice.xml (pure Python, RAM-only)
+python3 -c 'import json,pathlib; print(json.dumps({"xml": pathlib.Path("samples/sample_invoice.xml").read_text()}))' | \
+  curl -s -X POST http://127.0.0.1:8080/api/v1/erechnung/precheck \
   -H 'Content-Type: application/json' \
   -H "X-API-Key: ${LIEBREICH_SELFHOST_API_KEY}" \
-  -d '{"xml":"<rsm:CrossIndustryInvoice ...>...</rsm:CrossIndustryInvoice>"}'
+  --data-binary @-
 
-# 2. Full local KoSIT v1.6.3 check (raw XML or ZUGFeRD PDF/A-3)
+# 2. Full local KoSIT v1.6.3 check (bundled sample_invoice.xml or your ZUGFeRD PDF/A-3)
 curl -s -X POST http://127.0.0.1:8080/api/v1/erechnung/kosit \
   -H 'Content-Type: application/xml' \
   -H "X-API-Key: ${LIEBREICH_SELFHOST_API_KEY}" \
-  --data-binary @invoice.xml
+  --data-binary @samples/sample_invoice.xml
 
 # 3. Offline Shopify ScriptTag -> Customer Events Web Pixel audit
 curl -s -X POST http://127.0.0.1:8080/api/v1/shopify-scripttag/analyze-html \
   -H 'Content-Type: application/json' \
   -H "X-API-Key: ${LIEBREICH_SELFHOST_API_KEY}" \
-  -d '{"storefrontUrl":"https://demo.myshopify.com/","html":"<script>...</script>"}'
+  -d '{"storefrontUrl":"https://demo.myshopify.com/","html":"<script>Shopify.shop=\"demo.myshopify.com\";</script>"}'
 ```
 
 ---

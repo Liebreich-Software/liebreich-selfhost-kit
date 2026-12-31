@@ -8,6 +8,7 @@ __pycache__
 *.pyc
 *.pyo
 tests
+samples
 README.md
 README-SELFHOST.md
 LICENSE

@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import pytest
 import yaml
 from fastapi.testclient import TestClient
 
@@ -89,7 +94,7 @@ def test_compose_and_dockerfiles_airgap_hardening() -> None:
             capture_output=True,
             text=True,
         )
-        assert "OK 1.0.1" in proc.stdout
+        assert "OK 1.0.2" in proc.stdout
 
 
 def test_vendored_engines_match_monorepo_if_present() -> None:
@@ -154,9 +159,15 @@ def test_health_auth_middleware_401_before_422_and_docs_disabled(monkeypatch) ->
         == 422
     )
 
-    # README curl example #3 must include X-API-Key header
-    readme = (KIT_DIR / "README-SELFHOST.md").read_text(encoding="utf-8")
-    assert readme.count('X-API-Key: ${LIEBREICH_SELFHOST_API_KEY}') == 3
+    # Both README.md and README-SELFHOST.md align on v1.0.2 and carry 3 X-API-Key curl examples
+    for doc_name in ("README.md", "README-SELFHOST.md"):
+        doc_txt = (KIT_DIR / doc_name).read_text(encoding="utf-8")
+        assert "v1.0.2" in doc_txt
+        assert doc_txt.count('X-API-Key: ${LIEBREICH_SELFHOST_API_KEY}') == 3
+    readme_main = (KIT_DIR / "README.md").read_text(encoding="utf-8")
+    assert "799e64befca97d4080e03608c80b85dd5a5ecc5f4ae4f35d1116ec2855b9a7c9" in readme_main
+    assert "2530cd107c414511c5d0462ec10f886910395abfca820db82e83d70bf01221a8" in readme_main
+    assert (KIT_DIR / "samples" / "sample_invoice.xml").is_file()
 
     # Valid X-API-Key -> offline Shopify ScriptTag analysis works
     r_sh = client.post(
@@ -189,6 +200,141 @@ def test_erechnung_precheck_and_xxe_blocked(monkeypatch) -> None:
 
     r_empty = client.post("/api/v1/erechnung/kosit", content=b"")
     assert r_empty.status_code == 400
+
+
+def _b64u_enc(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _mint_shk_jwt(
+    priv: Ed25519PrivateKey,
+    *,
+    plan: str = "company_490",
+    iss: str = sh.LICENSE_ISSUER,
+    aud: str = sh.LICENSE_AUDIENCE,
+    alg: str = "EdDSA",
+    nbf_offset: int = -10,
+    exp_offset: int = 3600,
+    seats: int = 1,
+    extra_header: dict | None = None,
+    extra_claims: dict | None = None,
+) -> str:
+    now = int(time.time())
+    hdr = {"alg": alg, "typ": "JWT", "kid": "test-kid"}
+    if extra_header:
+        hdr.update(extra_header)
+    claims = {
+        "iss": iss,
+        "aud": aud,
+        "sub": "ops@buyer.example",
+        "plan": plan,
+        "iat": now + nbf_offset,
+        "nbf": now + nbf_offset,
+        "exp": now + exp_offset,
+        "jti": "shk_test123456",
+        "seats": seats,
+        "product": "liebreich-selfhost-kit",
+        "sku": "selfhost-company-490" if plan == "company_490" else "selfhost-agency-1490",
+    }
+    if extra_claims:
+        claims.update(extra_claims)
+    h_b64 = _b64u_enc(json.dumps(hdr, separators=(",", ":")).encode("utf-8"))
+    p_b64 = _b64u_enc(json.dumps(claims, separators=(",", ":")).encode("utf-8"))
+    sig = priv.sign(f"{h_b64}.{p_b64}".encode("ascii"))
+    return f"{h_b64}.{p_b64}.{_b64u_enc(sig)}"
+
+
+@pytest.mark.parametrize("plan", ["company_490", "agency_1490"])
+def test_offline_ed25519_shk_jwt_licensed_mode(monkeypatch, plan: str) -> None:
+    priv = Ed25519PrivateKey.generate()
+    pub_hex = priv.public_key().public_bytes_raw().hex()
+    good_jwt = _mint_shk_jwt(priv, plan=plan, seats=1 if plan == "company_490" else 0)
+
+    monkeypatch.setenv("LIEBREICH_LICENSE_PUBLIC_KEY_HEX", pub_hex)
+    monkeypatch.setenv("LIEBREICH_LICENSE_JWT", good_jwt)
+    monkeypatch.delenv("LIEBREICH_SELFHOST_API_KEY", raising=False)
+    sample_xml = (KIT_DIR / "samples" / "sample_invoice.xml").read_text(encoding="utf-8")
+
+    client = TestClient(sh.create_app())
+    rh = client.get("/health")
+    assert rh.status_code == 200
+    body = rh.json()
+    assert body["version"] == "1.0.2"
+    assert body["licenseStatus"]["status"] == "licensed"
+    assert body["licenseStatus"]["plan"] == plan
+    assert body["licenseStatus"]["expiresAt"].endswith("Z")
+
+    r_ok = client.post("/api/v1/erechnung/precheck", json={"xml": sample_xml})
+    assert r_ok.status_code == 200, r_ok.text
+
+    # Also verify valid `shk` JWT accepted via Authorization: Bearer even when API key is configured!
+    monkeypatch.delenv("LIEBREICH_LICENSE_JWT", raising=False)
+    monkeypatch.setenv("LIEBREICH_SELFHOST_API_KEY", "separate-ci-token")
+    client_api = TestClient(sh.create_app())
+    assert client_api.get("/health").json()["licenseStatus"]["status"] == "evaluation"
+    r_bearer = client_api.post(
+        "/api/v1/erechnung/precheck",
+        headers={"Authorization": f"Bearer {good_jwt}"},
+        json={"xml": sample_xml},
+    )
+    assert r_bearer.status_code == 200, r_bearer.text
+
+
+def test_offline_ed25519_shk_jwt_rejects_invalid_tokens_fail_closed(monkeypatch) -> None:
+    priv = Ed25519PrivateKey.generate()
+    other_priv = Ed25519PrivateKey.generate()
+    pub_hex = priv.public_key().public_bytes_raw().hex()
+    monkeypatch.setenv("LIEBREICH_LICENSE_PUBLIC_KEY_HEX", pub_hex)
+    monkeypatch.delenv("LIEBREICH_SELFHOST_API_KEY", raising=False)
+
+    valid_tok = _mint_shk_jwt(priv)
+    h, p, s = valid_tok.split(".")
+    # Tamper payload by changing 1 char (flip plan byte)
+    tampered_claims = json.loads(base64.urlsafe_b64decode(p + "=" * ((4 - len(p) % 4) % 4)))
+    tampered_claims["plan"] = "agency_1490"
+    tampered_tok = f"{h}.{_b64u_enc(json.dumps(tampered_claims, separators=(',', ':')).encode())}.{s}"
+
+    bad_cases = {
+        "tampered": (tampered_tok, "signature_mismatch"),
+        "wrong_signer": (_mint_shk_jwt(other_priv), "signature_mismatch"),
+        "expired": (_mint_shk_jwt(priv, nbf_offset=-7200, exp_offset=-10), "expired"),
+        "not_yet_valid": (_mint_shk_jwt(priv, nbf_offset=600, exp_offset=7200), "not_yet_valid"),
+        "wrong_aud": (_mint_shk_jwt(priv, aud="vscode-zerosqlite"), "invalid_audience"),
+        "wrong_iss": (_mint_shk_jwt(priv, iss="evil:issuer"), "invalid_issuer"),
+        "wrong_plan": (_mint_shk_jwt(priv, plan="enterprise_free"), "invalid_plan"),
+        "wrong_alg": (_mint_shk_jwt(priv, alg="HS256"), "invalid_alg"),
+        "bool_exp": (_mint_shk_jwt(priv, extra_claims={"exp": True}), "missing_validity_window"),
+    }
+    for name, (tok, expected_reason) in bad_cases.items():
+        res = sh.verify_license_jwt(tok, pubkey_hex=pub_hex)
+        assert res["valid"] is False, f"{name} unexpectedly accepted!"
+        assert res["reason"] == expected_reason, f"{name}: got {res['reason']}"
+
+        monkeypatch.setenv("LIEBREICH_LICENSE_JWT", tok)
+        client = TestClient(sh.create_app())
+        rh = client.get("/health")
+        assert rh.status_code == 200
+        assert rh.json()["licenseStatus"]["status"] == "invalid"
+        r_blocked = client.post("/api/v1/erechnung/precheck", json={"xml": "<r/>"})
+        assert r_blocked.status_code == 403, f"{name}: expected 403, got {r_blocked.status_code}"
+
+    # Tampered Bearer JWT when API key is set must return 401
+    monkeypatch.delenv("LIEBREICH_LICENSE_JWT", raising=False)
+    monkeypatch.setenv("LIEBREICH_SELFHOST_API_KEY", "ci-secret")
+    client_api = TestClient(sh.create_app())
+    assert (
+        client_api.post(
+            "/api/v1/erechnung/precheck",
+            headers={"Authorization": f"Bearer {tampered_tok}"},
+            json={"xml": "<r/>"},
+        ).status_code
+        == 401
+    )
+
+    # Pinned production pubkey constant matches published JWKS key
+    assert sh.DEFAULT_LICENSE_PUBLIC_KEY_HEX == "617a039230d0fcbd99c468b7c9c2f96d2ca49befd45d98aceeebab697e0fe67f"
+    # Malformed override fails closed
+    assert sh.verify_license_jwt(valid_tok, pubkey_hex="not-hex")["valid"] is False
 
 
 def test_live_kosit_loopback_validation_if_running(monkeypatch) -> None:
